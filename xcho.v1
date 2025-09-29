@@ -1,0 +1,349 @@
+-- XChoFull.lua
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+-- SPLASH GUI
+local splashGui = Instance.new("ScreenGui")
+splashGui.Name = "XChoSplash"
+splashGui.ResetOnSpawn = false
+splashGui.Parent = game:GetService("CoreGui")
+
+local splashFrame = Instance.new("Frame", splashGui)
+splashFrame.Size = UDim2.new(1,0,1,0)
+splashFrame.BackgroundColor3 = Color3.fromRGB(20,20,20)
+splashFrame.BorderSizePixel = 0
+
+local title = Instance.new("TextLabel", splashFrame)
+title.Size = UDim2.new(1,0,0.7,0)
+title.Position = UDim2.new(0,0,0.15,0)
+title.BackgroundTransparency = 1
+title.Text = "XCho"
+title.Font = Enum.Font.GothamBlack
+title.TextSize = 120
+title.TextColor3 = Color3.fromRGB(0,170,255)
+title.TextStrokeTransparency = 0
+title.TextStrokeColor3 = Color3.fromRGB(0,0,0)
+title.TextScaled = true
+
+local subText = Instance.new("TextLabel", splashFrame)
+subText.Size = UDim2.new(1,0,0.15,0)
+subText.Position = UDim2.new(0,0,0.8,0)
+subText.BackgroundTransparency = 1
+subText.Text = "Press Enter"
+subText.Font = Enum.Font.Gotham
+subText.TextSize = 36
+subText.TextColor3 = Color3.fromRGB(255,255,255)
+subText.TextStrokeTransparency = 0.5
+subText.TextScaled = true
+subText.TextYAlignment = Enum.TextYAlignment.Top
+
+-- Script states
+local scriptStates = {
+    ["Trigger AI"] = false,
+    ["Macro Speed"] = false,
+    ["Camlock"] = false,
+    ["ESP"] = false,
+    ["Hitbox + More"] = false
+}
+
+-- Macro Speed variables
+local holdingMacro = false
+local macroSpeed = 300
+local normalSpeed = 16
+local bouncePower = 10
+local bounceCooldown = 0.3
+local lastBounce = 0
+
+-- Camlock variables
+local Locking = false
+local CurrentTarget = nil
+local TargetPart = nil
+local HeadUsed = false
+local PartsCache = {}
+local LockRange = 100
+local MissChance = 0.15
+
+-- Highlight ESP
+local highlightObjects = {}
+
+-- Helper functions
+local function getPlayerCharacter()
+    if LocalPlayer.Character then return LocalPlayer.Character end
+    return LocalPlayer.CharacterAdded:Wait()
+end
+
+local function getTorso(char)
+    return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char.PrimaryPart
+end
+
+local function getEnemies()
+    local enemies = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then
+            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then
+                table.insert(enemies, plr.Character)
+            end
+        end
+    end
+    return enemies
+end
+
+local function getClosest()
+    local myChar = getPlayerCharacter()
+    local myRoot = getTorso(myChar)
+    if not myRoot then return nil end
+    local closest, shortest = nil, math.huge
+    for _, enemy in ipairs(getEnemies()) do
+        local torso = getTorso(enemy)
+        local hum = enemy:FindFirstChildOfClass("Humanoid")
+        if torso and hum then
+            local dist = (myRoot.Position - torso.Position).Magnitude
+            if dist < shortest and dist <= LockRange then
+                closest, shortest = enemy, dist
+            end
+        end
+    end
+    return closest
+end
+
+local function pickPart(enemy)
+    if not PartsCache[enemy] then
+        local parts = {}
+        for _, p in ipairs(enemy:GetChildren()) do
+            if p:IsA("BasePart") then
+                table.insert(parts, p)
+            end
+        end
+        PartsCache[enemy] = parts
+    end
+    local valid = {}
+    for _, p in ipairs(PartsCache[enemy]) do
+        if p.Name == "Head" and not HeadUsed then
+            table.insert(valid, p)
+        elseif p.Name ~= "Head" then
+            table.insert(valid, p)
+        end
+    end
+    if #valid == 0 then return PartsCache[enemy][1] end
+    local chosen = valid[math.random(1, #valid)]
+    if chosen.Name == "Head" then HeadUsed = true end
+    return chosen
+end
+
+local function toggleLock()
+    if Locking then
+        Locking = false
+        CurrentTarget = nil
+        TargetPart = nil
+        return
+    end
+    CurrentTarget = getClosest()
+    if CurrentTarget then
+        Locking = true
+        HeadUsed = false
+        TargetPart = pickPart(CurrentTarget)
+    end
+end
+
+-- Main GUI
+local function loadMainGUI()
+    splashGui:Destroy()
+
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "XCho.GUI"
+    screenGui.ResetOnSpawn = false
+    screenGui.Parent = game:GetService("CoreGui")
+
+    local frame = Instance.new("Frame", screenGui)
+    frame.Size = UDim2.new(0, 300, 0, 260)
+    frame.Position = UDim2.new(0.05,0,0.2,0)
+    frame.BackgroundColor3 = Color3.fromRGB(128,0,128)
+    frame.Active = true
+    frame.Draggable = true
+    frame.BorderSizePixel = 0
+
+    local tabBar = Instance.new("Frame", frame)
+    tabBar.Size = UDim2.new(1,0,0,40)
+    tabBar.BackgroundTransparency = 1
+
+    local mineTabBtn = Instance.new("TextButton", tabBar)
+    mineTabBtn.Size = UDim2.new(0.5,0,1,0)
+    mineTabBtn.Text = "Mine"
+    mineTabBtn.Font = Enum.Font.GothamBold
+    mineTabBtn.TextSize = 18
+    mineTabBtn.TextColor3 = Color3.fromRGB(255,255,255)
+    mineTabBtn.BackgroundColor3 = Color3.fromRGB(100,0,128)
+    mineTabBtn.BorderSizePixel = 0
+
+    local othersTabBtn = Instance.new("TextButton", tabBar)
+    othersTabBtn.Size = UDim2.new(0.5,0,1,0)
+    othersTabBtn.Position = UDim2.new(0.5,0,0,0)
+    othersTabBtn.Text = "Others"
+    othersTabBtn.Font = Enum.Font.GothamBold
+    othersTabBtn.TextSize = 18
+    othersTabBtn.TextColor3 = Color3.fromRGB(255,255,255)
+    othersTabBtn.BackgroundColor3 = Color3.fromRGB(50,0,80)
+    othersTabBtn.BorderSizePixel = 0
+
+    local mineFrame = Instance.new("Frame", frame)
+    mineFrame.Size = UDim2.new(1,-10,1,-50)
+    mineFrame.Position = UDim2.new(0,5,0,45)
+    mineFrame.BackgroundTransparency = 1
+
+    local othersFrame = Instance.new("Frame", frame)
+    othersFrame.Size = mineFrame.Size
+    othersFrame.Position = mineFrame.Position
+    othersFrame.BackgroundTransparency = 1
+    othersFrame.Visible = false
+
+    -- Slider creator
+    local function createSlider(name,parent,callback)
+        local container = Instance.new("Frame", parent)
+        container.Size = UDim2.new(1,-10,0,40)
+        container.BackgroundTransparency = 1
+
+        local label = Instance.new("TextLabel", container)
+        label.Size = UDim2.new(0.6,0,1,0)
+        label.Text = name
+        label.Font = Enum.Font.GothamBold
+        label.TextSize = 16
+        label.TextColor3 = Color3.fromRGB(255,255,255)
+        label.BackgroundTransparency = 1
+        label.TextXAlignment = Enum.TextXAlignment.Left
+        label.Position = UDim2.new(0,5,0,0)
+
+        local sliderBg = Instance.new("Frame", container)
+        sliderBg.Size = UDim2.new(0.35,0,0.6,0)
+        sliderBg.Position = UDim2.new(0.62,0,0.2,0)
+        sliderBg.BackgroundColor3 = Color3.fromRGB(200,0,0)
+        sliderBg.BorderSizePixel = 0
+
+        local circle = Instance.new("Frame", sliderBg)
+        circle.Size = UDim2.new(0.5,-2,1,0)
+        circle.Position = UDim2.new(0,1,0,0)
+        circle.BackgroundColor3 = Color3.fromRGB(255,255,255)
+        circle.BorderSizePixel = 0
+
+        local toggled = false
+        sliderBg.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                toggled = not toggled
+                if toggled then
+                    circle:TweenPosition(UDim2.new(0.5,1,0,0),"Out","Quad",0.2,true)
+                    sliderBg.BackgroundColor3 = Color3.fromRGB(0,200,0)
+                else
+                    circle:TweenPosition(UDim2.new(0,1,0,0),"Out","Quad",0.2,true)
+                    sliderBg.BackgroundColor3 = Color3.fromRGB(200,0,0)
+                end
+                scriptStates[name] = toggled
+                if callback then callback(toggled) end
+            end
+        end)
+    end
+
+    -- Mine sliders
+    createSlider("Trigger AI", mineFrame)
+    createSlider("Macro Speed", mineFrame)
+    createSlider("Camlock", mineFrame)
+    createSlider("ESP", mineFrame)
+
+    -- Others sliders
+    createSlider("Hitbox + More", othersFrame,function(toggled)
+        if toggled then
+            loadstring(game:HttpGet("https://raw.githubusercontent.com/thesigmacorex/RobloxScripts/main/XHit", true))()
+        end
+    end)
+
+    mineTabBtn.MouseButton1Click:Connect(function()
+        mineFrame.Visible = true
+        othersFrame.Visible = false
+    end)
+    othersTabBtn.MouseButton1Click:Connect(function()
+        mineFrame.Visible = false
+        othersFrame.Visible = true
+    end)
+
+    -- Macro Speed
+    RunService.RenderStepped:Connect(function()
+        local char = LocalPlayer.Character
+        if not char then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum then return end
+        if scriptStates["Macro Speed"] and holdingMacro then
+            hum.WalkSpeed = macroSpeed
+        elseif hum then
+            hum.WalkSpeed = normalSpeed
+        end
+    end)
+
+    -- Camlock
+    RunService.RenderStepped:Connect(function()
+        if scriptStates["Camlock"] and Locking and CurrentTarget and TargetPart then
+            local hum = CurrentTarget:FindFirstChildOfClass("Humanoid")
+            local torso = getTorso(CurrentTarget)
+            if not hum or hum.Health <= 0 or (torso and torso.Position.Y <= -50) then
+                CurrentTarget = getClosest()
+                if CurrentTarget then TargetPart = pickPart(CurrentTarget) HeadUsed=false else Locking=false TargetPart=nil end
+            end
+            local camPos = Camera.CFrame.Position
+            local aimPos = TargetPart.Position
+            if math.random()<MissChance then
+                aimPos = aimPos + Vector3.new(math.random(-2,2),math.random(-2,2),math.random(-2,2))
+            end
+            local smoothTarget = camPos:Lerp(aimPos,0.07)
+            Camera.CFrame = CFrame.new(camPos,smoothTarget)
+        end
+    end)
+
+    -- ESP
+    RunService.RenderStepped:Connect(function()
+        if scriptStates["ESP"] then
+            for _,plr in pairs(Players:GetPlayers()) do
+                if plr ~= LocalPlayer and plr.Character then
+                    for _,part in pairs(plr.Character:GetChildren()) do
+                        if part:IsA("BasePart") and not highlightObjects[part] then
+                            local h = Instance.new("Highlight")
+                            h.Adornee = part
+                            h.Parent = part
+                            h.FillColor = Color3.fromRGB(255,0,0)
+                            h.FillTransparency = 0.5
+                            h.OutlineTransparency = 1
+                            highlightObjects[part] = h
+                        end
+                    end
+                end
+            end
+        else
+            for k,v in pairs(highlightObjects) do
+                if v then v:Destroy() end
+            end
+            highlightObjects = {}
+        end
+    end)
+
+    -- Trigger AI toggle example
+    UserInputService.InputBegan:Connect(function(input,gpe)
+        if gpe then return end
+        if input.KeyCode==Enum.KeyCode.X then holdingMacro=true end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.KeyCode==Enum.KeyCode.X then holdingMacro=false end
+    end)
+
+    -- Camlock toggle: Q
+    UserInputService.InputBegan:Connect(function(input)
+        if input.KeyCode==Enum.KeyCode.Q then toggleLock() end
+    end)
+end
+
+-- Splash Enter detection
+local enterPressed=false
+UserInputService.InputBegan:Connect(function(input)
+    if input.UserInputType==Enum.UserInputType.Keyboard and input.KeyCode==Enum.KeyCode.Return then
+        if not
